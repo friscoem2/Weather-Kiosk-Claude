@@ -7,6 +7,8 @@
  *   GET /nexrad/<path>?<query>
  *       Pass-through to the public NEXRAD Level II bucket (unidata-nexrad-level2) for
  *       browsers that are blocked by S3 CORS.
+ *   GET /nwps/gauges/<lid>[/stageflow[/observed|/forecast]]
+ *       Pass-through to the NWPS river gauge API for the native hydrograph.
  *
  * Secrets (wrangler secret put …):  OPENSKY_CLIENT_ID, OPENSKY_CLIENT_SECRET
  * Optional vars:                     ALLOWED_ORIGINS  (comma list, default "*")
@@ -17,6 +19,8 @@
 const TOKEN_URL = 'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token';
 const STATES_URL = 'https://opensky-network.org/api/states/all';
 const NEXRAD_BUCKET = 'https://unidata-nexrad-level2.s3.amazonaws.com';
+const NWPS_API = 'https://api.water.noaa.gov/nwps/v1';
+const NWPS_PATH = /^\/gauges\/[A-Za-z0-9]{3,15}(\/stageflow(\/(observed|forecast))?)?$/;
 
 let tokenCache = { token: null, expires: 0 };
 const statesCache = new Map();
@@ -121,6 +125,17 @@ async function nexrad(request, url, cors) {
   return new Response(res.body, { status: res.status, headers: out });
 }
 
+// Only the gauge endpoints the hydrograph uses, so this can't be used as an open proxy.
+async function nwps(url, cors) {
+  const rest = url.pathname.replace(/^\/nwps/, '');
+  if (!NWPS_PATH.test(rest)) return json({ error: 'unsupported NWPS path' }, 400, cors);
+  const res = await fetch(NWPS_API + rest, { headers: { Accept: 'application/json' }, cf: { cacheTtl: 120, cacheEverything: true } });
+  const out = new Headers(cors);
+  out.set('Content-Type', res.headers.get('Content-Type') || 'application/json; charset=utf-8');
+  out.set('Cache-Control', res.ok ? 'public, max-age=120' : 'no-store');
+  return new Response(res.body, { status: res.status, headers: out });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -133,6 +148,7 @@ export default {
       }
       if (url.pathname === '/opensky/states') return await openskyStates(request, url, env, cors);
       if (url.pathname === '/nexrad' || url.pathname.startsWith('/nexrad/')) return await nexrad(request, url, cors);
+      if (url.pathname.startsWith('/nwps/')) return await nwps(url, cors);
       return json({ error: 'not found' }, 404, cors);
     } catch (err) {
       return json({ error: err.message || 'proxy error' }, err.status || 502, cors);

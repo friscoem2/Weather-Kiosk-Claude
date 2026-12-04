@@ -449,7 +449,7 @@
   </div>
 </div>
 
-<div id="river-panel" aria-hidden="true"><div class="river-panel-head"><div class="river-panel-title" id="river-panel-title">RIVER GAUGE</div><div class="river-panel-close" id="river-panel-close">CLOSE</div></div><div class="river-panel-meta" id="river-panel-meta">Select a gauge to load hydrograph data.</div><div class="river-panel-loading" id="river-panel-loading">LOADING HYDROGRAPH…</div><div class="river-panel-crop" id="river-panel-crop"><iframe class="river-panel-frame" id="river-panel-frame" title="NWPS hydrograph cropped to hydrograph switcher" loading="lazy"></iframe></div></div>
+<div id="river-panel" role="dialog" aria-label="River gauge hydrograph" aria-hidden="true"><div class="river-panel-head"><div class="river-panel-title" id="river-panel-title">RIVER GAUGE</div><div class="river-panel-close" id="river-panel-close" role="button" tabindex="0">CLOSE</div></div><div class="river-panel-body" id="river-panel-body"></div></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="./js/frisco/frisco-layers.js"></script>
@@ -463,6 +463,7 @@
 <script src="./js/wx/overlays.js"></script>
 <script src="./js/wx/wind.js"></script>
 <script src="./js/wx/aircraft.js"></script>
+<script src="./js/wx/hydrograph.js"></script>
 <script src="./js/pwa.js"></script>
 </body>
 </html>

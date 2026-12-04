@@ -1,4 +1,4 @@
-const AW_CACHE = 'aw-weather-shell-v10';
+const AW_CACHE = 'aw-weather-shell-v11';
 const AW_SHELL = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const AW_SHELL = [
   './js/wx/overlays.js',
   './js/wx/wind.js',
   './js/wx/aircraft.js',
+  './js/wx/hydrograph.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'

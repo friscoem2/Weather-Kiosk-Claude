@@ -17,6 +17,7 @@ Every feature below is **asleep until its button is switched on** and stops fetc
 | Lightning | OVERLAYS → **LIGHTNING** | nowCOAST 15-min strike density (NLDN + GLD360) |
 | Earthquakes | OVERLAYS → **EARTHQUAKES** (24 h / 7 d / 30 d) | USGS GeoJSON feeds |
 | Live aircraft | LAYERS & TOOLS → **LIVE AIRCRAFT** | OpenSky Network via the proxy |
+| River hydrographs | Click a river/flood gauge → side panel (stage/flow, 3/7/30 days, table view) | NWPS API (`api.water.noaa.gov/nwps/v1`), drawn natively, no iframe |
 
 The OVERLAYS button in the top bar opens the drawer and shows how many overlays are on.
 LIVE products keep the existing LOOP button (echo tops, precip type and super-res loop too).
@@ -56,7 +57,7 @@ sudo cp pi/aw-weather.service /etc/systemd/system/ && sudo systemctl enable --no
 ```
 
 The Pi server serves the site, generates `js/config.js` with `proxyBase: '/api'`, and exposes
-`/api/opensky/states`, `/api/nexrad/…` and `/api/health`. Edit the paths/user in the service file
+`/api/opensky/states`, `/api/nexrad/…`, `/api/nwps/…` and `/api/health`. Edit the paths/user in the service file
 to match where the repo lives.
 
 Both proxies cap each OpenSky query at 25 sq° (1 credit) and cache identical queries for 10 s.
@@ -71,6 +72,10 @@ Both proxies cap each OpenSky query at 25 sq° (1 credit) and cache identical qu
 - **Wind** samples about 180 grid points over the current view per request. Open-Meteo's free tier
   is for non-commercial use. On the Pi you can point `WIND_DATA_URL` at your own GFS-derived
   leaflet-velocity JSON (`{level}` becomes `surface` or `jet`).
+- **River hydrographs** call the NWPS API directly from the browser. If a browser blocks that, the
+  panel retries through `proxyBase + /nwps` (Pi or Worker), and as a last resort shows NWPS's static
+  hydrograph image. The proxies only pass through `/gauges/<id>`, `/gauges/<id>/stageflow` and its
+  `/observed` and `/forecast` sub-paths. An open panel refreshes every 10 minutes.
 - **Aircraft** polling pauses while the tab is hidden. Order of preference: proxy → credentials file →
   OpenSky's anonymous tier (400 credits/day).
 
@@ -86,6 +91,7 @@ js/wx/hrrr.js           FUTURE mode
 js/wx/overlays.js       severe risk, fronts, lightning, earthquakes
 js/wx/wind.js           wind / jet stream
 js/wx/aircraft.js       live aircraft
+js/wx/hydrograph.js     river gauge hydrograph panel (NWPS API)
 proxy/                  Cloudflare Worker
 pi/                     Raspberry Pi server + systemd unit
 ```

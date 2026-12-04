@@ -2127,25 +2127,13 @@ map.on('moveend zoomend',()=>{
   clearTimeout(riverGaugeReloadTimer);
   riverGaugeReloadTimer=setTimeout(loadRiverGaugeLayer,650);
 });
+// The hydrograph panel is drawn natively from the NWPS API by js/wx/hydrograph.js.
 function openRiverGaugePanel(props){
-  const panel=document.getElementById('river-panel'),title=document.getElementById('river-panel-title'),meta=document.getElementById('river-panel-meta'),frame=document.getElementById('river-panel-frame'),loading=document.getElementById('river-panel-loading');
-  if(!panel||!frame)return;
-  const id=props.gaugelid||'';
-  const hydroUrl=props.url||(id?'https://water.noaa.gov/gauges/'+encodeURIComponent(id):'https://water.noaa.gov/');
-  if(title)title.textContent=id?'GAUGE '+id:'RIVER GAUGE';
-  if(meta)meta.innerHTML='<b>Location:</b> '+(props.location||'—')+'<br><b>Waterbody:</b> '+(props.waterbody||'—')+'<br><b>Status:</b> '+riverGaugeLabel(props.status)+' · <b>Observed:</b> '+(props.observed||'—')+' '+(props.units||'')+'<br><span style="color:rgba(160,200,225,.45)">Only the hydrograph switcher/chart area is shown in this panel.</span>';
-  if(loading)loading.style.display='block';
-  frame.style.display='none';
-  frame.src='about:blank';
-  panel.classList.add('open');
-  panel.setAttribute('aria-hidden','false');
-  frame.onload=()=>{if(loading)loading.style.display='none';frame.style.display='block';};
-  setTimeout(()=>{frame.src=hydroUrl;},50);
+  if(window.AWX && AWX.hydrograph) AWX.hydrograph.open(props);
 }
 function closeRiverGaugePanel(){
-  const panel=document.getElementById('river-panel'),frame=document.getElementById('river-panel-frame');
-  if(frame)frame.src='about:blank';
-  if(panel){panel.classList.remove('open');panel.setAttribute('aria-hidden','true');}
+  if(window.AWX && AWX.hydrograph) AWX.hydrograph.close();
+  else{const panel=document.getElementById('river-panel');if(panel){panel.classList.remove('open');panel.setAttribute('aria-hidden','true');}}
 }
 window.openRiverGaugeFromPopup=function(gaugeId){
   if(!riverGaugeLayer||!gaugeId)return;
@@ -4564,6 +4552,7 @@ if (drawerClose) {
   drawerClose.addEventListener('click', () => toggleToolsDrawer(false));
 }
 document.getElementById('river-panel-close')?.addEventListener('click', closeRiverGaugePanel);
+document.getElementById('river-panel-close')?.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); closeRiverGaugePanel(); } });
 
 // ── RIGHT STACK ACCORDION ─────────────────────────────────────────────────────
 const STACK_PANELS = ['overlays', 'aircraft', 'citylayers', 'stations', 'rivergauges', 'cam'];
