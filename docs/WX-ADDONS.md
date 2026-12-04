@@ -22,9 +22,16 @@ The OVERLAYS button in the top bar opens the drawer and shows how many overlays 
 LIVE products keep the existing LOOP button (echo tops, precip type and super-res loop too).
 Clicking a radar marker changes the site for SUPER-RES, VELOCITY, HYDRO CLASS and LEVEL II.
 
-## Proxy (needed for OpenSky; optional backup for Level II)
+## OpenSky credentials
 
-The OpenSky client secret must never be in the browser or the repo. Two interchangeable options:
+**Quick test (no proxy):** paste your API client into `js/opensky-credentials.js`. The browser signs in
+to OpenSky itself. If OpenSky's auth server refuses calls from a web page, the aircraft panel says the
+browser blocked the sign-in (CORS); use the Pi server or the Worker below instead.
+
+**Pi:** `pi/server.js` reads the same file (or `pi/.env`, which wins), proxies OpenSky through `/api`,
+and serves `js/opensky-credentials.js` to browsers with the fields blanked.
+
+## Proxy (Pi server or Worker; also a backup path for Level II)
 
 ### A. Cloudflare Worker (current GitHub Pages site)
 
@@ -64,8 +71,8 @@ Both proxies cap each OpenSky query at 25 sq° (1 credit) and cache identical qu
 - **Wind** samples about 180 grid points over the current view per request. Open-Meteo's free tier
   is for non-commercial use. On the Pi you can point `WIND_DATA_URL` at your own GFS-derived
   leaflet-velocity JSON (`{level}` becomes `surface` or `jet`).
-- **Aircraft** polling pauses while the tab is hidden. Without a proxy it tries OpenSky's anonymous
-  tier (400 credits/day), which browsers may block.
+- **Aircraft** polling pauses while the tab is hidden. Order of preference: proxy → credentials file →
+  OpenSky's anonymous tier (400 credits/day).
 
 ## Files
 

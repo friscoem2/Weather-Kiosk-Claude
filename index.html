@@ -349,7 +349,7 @@
       </div>
       <div class="wx-list" id="air-alerts"></div>
     </div>
-    <div class="city-layer-note">One query covers at most a 5° x 5° box around the map center (1 OpenSky credit). Polling pauses while the tab is hidden.</div>
+    <div class="city-layer-note">Uses the proxy if one is set, otherwise the API client in js/opensky-credentials.js. One query covers at most a 5° x 5° box around the map center (1 OpenSky credit). Polling pauses while the tab is hidden.</div>
   </div>
 </div>
 <div class="hud collapsed" id="hud-citylayers">
@@ -454,6 +454,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="./js/frisco/frisco-layers.js"></script>
 <script src="./js/config.js"></script>
+<script src="./js/opensky-credentials.js"></script>
 <script src="./js/app.js"></script>
 <script src="./js/wx/wx-core.js"></script>
 <script src="./js/wx/level2-render.js"></script>

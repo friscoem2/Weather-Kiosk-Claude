@@ -1,8 +1,9 @@
 /*
  * aircraft.js — live aircraft from the OpenSky Network.
- * Authenticated requests go through the proxy (WX_CONFIG.proxyBase) so the OpenSky
- * client secret never reaches the browser. Without a proxy it falls back to OpenSky's
- * anonymous tier (400 credits/day) if the browser is allowed to call it directly.
+ * Request path, in order of preference:
+ *   1. WX_CONFIG.proxyBase set   → proxy holds the OpenSky client (Pi server or Cloudflare Worker)
+ *   2. js/opensky-credentials.js → browser gets an OAuth2 token and calls OpenSky directly
+ *   3. neither                   → OpenSky anonymous tier (400 credits/day)
  */
 (function () {
   'use strict';
@@ -15,6 +16,7 @@
   const $ = id => document.getElementById(id);
 
   const OPENSKY_DIRECT = 'https://opensky-network.org/api/states/all';
+  const TOKEN_URL = 'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token';
   const MAX_SPAN_DEG = 4.96; // stays under 25 sq° after rounding → 1 OpenSky credit per query
   const EMERGENCY = { '7500': 'HIJACK', '7600': 'RADIO FAIL', '7700': 'EMERGENCY' };
   const CATEGORY = {
@@ -41,6 +43,69 @@
   let lastFetch = 0;
   let lastStates = [];
   let lastMeta = {};
+  let token = { value: null, expires: 0 };
+
+  function credentials() {
+    const c = window.OPENSKY_CREDENTIALS || {};
+    const id = String(c.clientId || '').trim();
+    const secret = String(c.clientSecret || '').trim();
+    return id && secret ? { id, secret } : null;
+  }
+
+  function sourceMode() {
+    if (U.proxyBase()) return 'proxy';
+    return credentials() ? 'direct' : 'anon';
+  }
+
+  const SOURCE_LABEL = {
+    proxy: 'OpenSky (authenticated via proxy)',
+    direct: 'OpenSky (authenticated, direct)',
+    anon: 'OpenSky anonymous (400 credits/day)'
+  };
+
+  function offText() {
+    const mode = sourceMode();
+    if (mode === 'proxy') return 'Off · authenticated OpenSky via proxy';
+    if (mode === 'direct') return 'Off · authenticated OpenSky using js/opensky-credentials.js';
+    return 'Off · no OpenSky credentials or proxy set, anonymous tier will be used';
+  }
+
+  async function getToken(forceNew, signal) {
+    if (!forceNew && token.value && Date.now() < token.expires - 60000) return token.value;
+    const c = credentials();
+    try {
+      const res = await U.fetchWithTimeout(TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'client_credentials', client_id: c.id, client_secret: c.secret }),
+        cache: 'no-store',
+        signal,
+        timeout: 15000
+      });
+      const data = await res.json();
+      if (!data.access_token) throw new Error('OpenSky returned no access token');
+      token = { value: data.access_token, expires: Date.now() + (Number(data.expires_in) || 1800) * 1000 };
+      return token.value;
+    } catch (err) {
+      err.stage = 'token';
+      throw err;
+    }
+  }
+
+  async function fetchStates(qs, signal) {
+    const mode = sourceMode();
+    const opts = { cache: 'no-store', signal, timeout: 15000 };
+    if (mode === 'proxy') return U.fetchWithTimeout(U.proxyBase() + '/opensky/states?' + qs, opts);
+    if (mode === 'anon') return U.fetchWithTimeout(OPENSKY_DIRECT + '?' + qs, opts);
+    let tok = await getToken(false, signal);
+    try {
+      return await U.fetchWithTimeout(OPENSKY_DIRECT + '?' + qs, Object.assign({}, opts, { headers: { Authorization: 'Bearer ' + tok } }));
+    } catch (err) {
+      if (err.status !== 401) throw err;
+      tok = await getToken(true, signal);
+      return U.fetchWithTimeout(OPENSKY_DIRECT + '?' + qs, Object.assign({}, opts, { headers: { Authorization: 'Bearer ' + tok } }));
+    }
+  }
   let moveTimer = null;
 
   function status(t, k) { U.setStatus($('air-status'), t, k); }
@@ -158,7 +223,7 @@
       }));
     }
     const credits = lastMeta.remaining != null ? ' · ' + Number(lastMeta.remaining).toLocaleString() + ' credits left' : '';
-    const src = lastMeta.viaProxy ? 'OpenSky (authenticated)' : 'OpenSky anonymous (400 credits/day)';
+    const src = SOURCE_LABEL[lastMeta.mode] || 'OpenSky';
     status(shown.length + ' shown / ' + lastStates.length + ' tracked · ' + src + credits +
       (lastMeta.clamped ? ' · query box capped at 5°×5° around map center' : '') + ' · every ' + intervalSec + ' s', 'ok');
   }
@@ -179,27 +244,31 @@
     controller = new AbortController();
     const box = queryBox();
     const qs = 'lamin=' + box.lamin + '&lomin=' + box.lomin + '&lamax=' + box.lamax + '&lomax=' + box.lomax + '&extended=1';
-    const base = U.proxyBase();
-    const url = base ? base + '/opensky/states?' + qs : OPENSKY_DIRECT + '?' + qs;
+    const mode = sourceMode();
     try {
-      const res = await U.fetchWithTimeout(url, { cache: 'no-store', signal: controller.signal, timeout: 15000 });
+      const res = await fetchStates(qs, controller.signal);
       const json = await res.json();
       if (!active) return;
       lastFetch = Date.now();
       lastStates = parseStates(json);
       const rem = res.headers.get('X-Rate-Limit-Remaining');
-      lastMeta = { remaining: rem != null && rem !== '' ? Number(rem) : null, viaProxy: !!base, clamped: box.clamped };
+      lastMeta = { remaining: rem != null && rem !== '' ? Number(rem) : null, mode, clamped: box.clamped };
       drawBox(box);
       render();
     } catch (err) {
       if (err.name === 'AbortError') return;
+      const blocked = err instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(err.message || '');
       if (err.status === 429) {
         const retry = err.response && Number(err.response.headers.get('X-Rate-Limit-Retry-After-Seconds'));
         status('OpenSky credit limit reached' + (retry ? ' · retry in ' + U.fmtDuration(retry) : '') + '.', 'err');
-      } else if (!base && (err instanceof TypeError || /Failed to fetch/i.test(err.message))) {
-        status('Direct OpenSky call was blocked by the browser. Set WX_CONFIG.proxyBase to your proxy to use your OpenSky API client.', 'err');
-      } else if (err.status === 401 || err.status === 403) {
-        status('OpenSky rejected the proxy credentials (HTTP ' + err.status + '). Check OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET on the proxy.', 'err');
+      } else if (mode === 'direct' && blocked) {
+        status('The browser blocked the OpenSky ' + (err.stage === 'token' ? 'sign-in' : 'data') + ' request (CORS). OpenSky may not allow calls straight from a web page; the Pi server (/api) avoids this.', 'err');
+      } else if (mode === 'direct' && err.stage === 'token') {
+        status('OpenSky rejected the client ID / secret in js/opensky-credentials.js (HTTP ' + (err.status || '?') + ').', 'err');
+      } else if (mode === 'anon' && blocked) {
+        status('Anonymous OpenSky call was blocked by the browser. Add your API client to js/opensky-credentials.js or set WX_CONFIG.proxyBase.', 'err');
+      } else if (mode === 'proxy' && (err.status === 401 || err.status === 403 || err.status === 500)) {
+        status('Proxy could not authenticate with OpenSky (HTTP ' + err.status + '). Check OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET on the proxy.', 'err');
       } else {
         status('Aircraft feed unavailable: ' + err.message, 'err');
       }
@@ -239,7 +308,7 @@
       lastStates = [];
       const list = $('air-alerts');
       if (list) list.innerHTML = '';
-      status(U.proxyBase() ? 'Off · authenticated OpenSky via proxy' : 'Off · no proxy configured, anonymous OpenSky tier will be used', '');
+      status(offText(), '');
     }
   }
 
@@ -247,7 +316,7 @@
   U.segmented($('air-filter-row'), filter, v => { filter = FILTERS[v] ? v : 'all'; U.store.set('air.filter', filter); render(); });
   U.segmented($('air-interval-row'), String(intervalSec), v => { intervalSec = Number(v) || 30; U.store.set('air.interval', intervalSec); if (active) schedule(); });
   U.onVisibilityChange(visible => { if (visible && active && Date.now() - lastFetch > intervalSec * 1000) poll(true); });
-  status(U.proxyBase() ? 'Off · authenticated OpenSky via proxy' : 'Off · no proxy configured, anonymous OpenSky tier will be used', '');
+  status(offText(), '');
 
   const mod = { id: 'aircraft', isActive: () => active, refresh: () => {}, setActive };
   AWX.registerOverlay(mod);

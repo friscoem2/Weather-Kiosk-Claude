@@ -23,7 +23,9 @@ const path = require('path');
 const { Readable } = require('stream');
 
 const ROOT = path.resolve(__dirname, '..');
+const CREDS_FILE = path.join(ROOT, 'js', 'opensky-credentials.js');
 loadDotEnv(path.join(__dirname, '.env'));
+loadCredentialsFile(CREDS_FILE);
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -52,6 +54,20 @@ function loadDotEnv(file) {
       if (process.env[m[1]] === undefined) process.env[m[1]] = v;
     });
   } catch (e) { /* no .env file */ }
+}
+
+// Use js/opensky-credentials.js when pi/.env does not set the OpenSky client.
+function loadCredentialsFile(file) {
+  if (process.env.OPENSKY_CLIENT_ID && process.env.OPENSKY_CLIENT_SECRET) return;
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    const id = /clientId\s*:\s*['"]([^'"]*)['"]/.exec(text);
+    const secret = /clientSecret\s*:\s*['"]([^'"]*)['"]/.exec(text);
+    if (id && id[1] && secret && secret[1]) {
+      process.env.OPENSKY_CLIENT_ID = id[1];
+      process.env.OPENSKY_CLIENT_SECRET = secret[1];
+    }
+  } catch (e) { /* file is optional */ }
 }
 
 function send(res, status, body, headers) {
@@ -166,6 +182,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/opensky/states') return await openskyStates(url, res);
     if (url.pathname === '/api/nexrad' || url.pathname.startsWith('/api/nexrad/')) return await nexrad(url, req, res);
     if (url.pathname === '/js/config.js') return send(res, 200, configJs(), { 'Content-Type': 'text/javascript; charset=utf-8' });
+    // The Pi proxies OpenSky itself, so browsers never need the client secret.
+    if (url.pathname === '/js/opensky-credentials.js') {
+      return send(res, 200, '// Served blank by pi/server.js; OpenSky goes through /api.\nwindow.OPENSKY_CREDENTIALS = { clientId: \'\', clientSecret: \'\' };\n', { 'Content-Type': 'text/javascript; charset=utf-8' });
+    }
     return serveStatic(url, res);
   } catch (err) {
     if (!res.headersSent) sendJson(res, err.status || 502, { error: err.message || 'server error' });
