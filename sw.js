@@ -1,4 +1,4 @@
-const AW_CACHE = 'aw-weather-shell-v9';
+const AW_CACHE = 'aw-weather-shell-v10';
 const AW_SHELL = [
   './',
   './index.html',

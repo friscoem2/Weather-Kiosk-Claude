@@ -3340,44 +3340,71 @@ function txdotIsCameraInCurrentView(cam) {
 // Intentionally no-op: loading or changing camera districts should never move/zoom the map.
 function txdotFitToCameraBounds() {}
 
-async function txdotFetchSnapshot(key) {
-  const cam = txdotFindCameraByKey(key);
-  if (!cam) return;
-  const district = cam.district || txdotCurrentDistrict;
-  if (txdotSnapshots[key] || txdotSnapLoading.has(key)) return;
-  delete txdotSnapshotErrors[key];
-  txdotSnapLoading.add(key);
+// Re-render an open camera popup from current state. The popup stays bound to a
+// content *function* (see txdotBuildMarkers), so popup.update() re-runs it and a
+// popup reopened later always shows the latest image/loading/error state.
+// Never call setPopupContent(string) here: that freezes whatever HTML was current.
+function txdotRefreshOpenPopup(key) {
+  const entry = txdotMarkers[key];
+  const popup = entry && entry.marker.getPopup();
+  if (popup && popup.isOpen()) popup.update();
+}
+
+function txdotSyncCameraUI(key) {
   txdotUpdateMarkerStyle(key);
   txdotRenderListItem(key);
-  const initialEntry = txdotMarkers[key];
-  if (initialEntry && initialEntry.marker.isPopupOpen()) initialEntry.marker.setPopupContent(txdotBuildPopupHTML(cam));
+  txdotRefreshOpenPopup(key);
+}
+
+// opts.force: fetch even when a snapshot is already cached (manual refresh). The old
+// image stays on screen until the new one arrives, and stays if the refresh fails.
+async function txdotFetchSnapshot(key, opts = {}) {
+  const cam = txdotFindCameraByKey(key);
+  if (!cam) return;
+  const force = !!(opts && opts.force);
+  if (txdotSnapLoading.has(key) || (txdotSnapshots[key] && !force)) return;
+  const district = cam.district || txdotCurrentDistrict;
+  delete txdotSnapshotErrors[key];
+  txdotSnapLoading.add(key);
+  txdotSyncCameraUI(key);
   try {
     const url = `${TXDOT_WORKER}?endpoint=GetCctvSnapshotByIcdId&district=${encodeURIComponent(district)}&icdId=${encodeURIComponent(cam.icd_Id)}`;
-    const res = await fetch(url);
+    // The worker answers with Cache-Control: max-age=30, so without no-store a refresh
+    // inside 30 s is served from the browser's disk cache and returns the same frame.
+    const res = await fetch(url, { cache: force ? 'no-store' : 'default' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     const extracted = txdotExtractSnapshotData(data);
-    if (!extracted) { txdotSnapshotErrors[key] = 'No image returned for this camera.'; return; }
-    txdotSnapshots[key] = { img: extracted.img, ts: extracted.ts, district, icd_Id: cam.icd_Id };
+    if (!extracted) throw new Error('No image returned for this camera.');
+    txdotSnapshots[key] = { img: extracted.img, ts: extracted.ts, district, icd_Id: cam.icd_Id, fetchedAt: Date.now() };
     txdotUpdateStats();
   } catch (err) {
     console.warn('Snapshot fetch failed for', key, err);
     txdotSnapshotErrors[key] = err.message || 'Snapshot failed to load.';
   } finally {
     txdotSnapLoading.delete(key);
-    txdotUpdateMarkerStyle(key);
-    txdotRenderListItem(key);
-    const latestEntry = txdotMarkers[key];
-    if (latestEntry && latestEntry.marker.isPopupOpen()) latestEntry.marker.setPopupContent(txdotBuildPopupHTML(cam));
+    txdotSyncCameraUI(key);
   }
 }
 
-async function txdotRefreshSingle(key, btn) {
-  delete txdotSnapshots[key];
-  delete txdotSnapshotErrors[key];
-  txdotSnapLoading.delete(key);
-  if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
-  await txdotFetchSnapshot(key);
+async function txdotRefreshSingle(key) {
+  await txdotFetchSnapshot(key, { force: true });
+}
+
+// Popup buttons are handled here instead of inline onclick. The handler rebuilds the
+// popup's HTML, which detaches the clicked button; Leaflet 1.9 then can't trace the
+// click back to the popup and treats it as a map click, closing the popup
+// (closePopupOnClick). Stopping the event before it reaches the map container avoids that.
+function txdotHandlePopupClick(e) {
+  const target = e.target && e.target.closest ? e.target.closest('[data-cam-action]') : null;
+  if (!target) return;
+  L.DomEvent.stop(e);
+  const key = target.getAttribute('data-cam-key');
+  const action = target.getAttribute('data-cam-action');
+  if (!key) return;
+  if (action === 'refresh') txdotRefreshSingle(key);
+  else if (action === 'load') txdotFetchSnapshot(key);
+  else if (action === 'enlarge') openImageModal(key);
 }
 
 function txdotBuildMarkers() {
@@ -3422,20 +3449,24 @@ function txdotBuildPopupHTML(cam) {
   const snap = txdotSnapshots[key];
   const isLoading = txdotSnapLoading.has(key);
   const errMsg = txdotSnapshotErrors[key];
-  const safeKey = txdotEscJS(key);
+  const keyAttr = txdotEscAttr(key);
   const safeName = txdotEscHTML(cam.icd_Id);
   const safeDistrict = txdotEscHTML(cam.district || '');
   const safeRoadway = txdotEscHTML(cam.equipLoc?.roadway || cam.roadwayGroup || '');
   const safeNet = txdotEscHTML(cam.netId || '');
   let imgSection;
-  if (isLoading) {
+  if (snap) {
+    // Keep the current frame visible while a refresh is in flight or after one fails.
+    const note = isLoading
+      ? '<div class="popup-refresh-note">Refreshing…</div>'
+      : errMsg ? `<div class="popup-refresh-note err">Refresh failed: ${txdotEscHTML(errMsg)}</div>` : '';
+    imgSection = `<div class="popup-img-wrap${isLoading ? ' is-refreshing' : ''}"><img src="data:image/jpeg;base64,${snap.img}" alt="${safeName}" title="Click to enlarge" data-cam-action="enlarge" data-cam-key="${keyAttr}"></div><div class="popup-ts">Captured: ${txdotEscHTML(snap.ts || 'Unknown time')}</div>${note}<button type="button" class="popup-fetch-btn" data-cam-action="refresh" data-cam-key="${keyAttr}"${isLoading ? ' disabled' : ''}>${isLoading ? '⟳ Refreshing…' : '⟳ Refresh Snapshot'}</button>`;
+  } else if (isLoading) {
     imgSection = `<div class="popup-img-wrap"><div class="popup-no-img"><div class="icon">⟳</div><div>Loading snapshot…</div></div></div>`;
-  } else if (snap) {
-    imgSection = `<div class="popup-img-wrap"><img src="data:image/jpeg;base64,${snap.img}" alt="${safeName}" loading="lazy" title="Click to enlarge" onclick="openImageModal('${safeKey}')"></div><div class="popup-ts">Captured: ${txdotEscHTML(snap.ts || 'Unknown time')}</div><button class="popup-fetch-btn" onclick="txdotRefreshSingle('${safeKey}',this)">⟳ Refresh Snapshot</button>`;
   } else if (errMsg) {
-    imgSection = `<div class="popup-img-wrap"><div class="popup-no-img"><div class="icon">⚠️</div><div>${txdotEscHTML(errMsg)}</div></div></div><button class="popup-fetch-btn" onclick="txdotFetchSnapshot('${safeKey}');this.disabled=true;this.textContent='Loading…'">Try Again</button>`;
+    imgSection = `<div class="popup-img-wrap"><div class="popup-no-img"><div class="icon">⚠️</div><div>${txdotEscHTML(errMsg)}</div></div></div><button type="button" class="popup-fetch-btn" data-cam-action="load" data-cam-key="${keyAttr}">Try Again</button>`;
   } else {
-    imgSection = `<div class="popup-img-wrap"><div class="popup-no-img"><div class="icon">📷</div><div>Click below to load snapshot</div></div></div><button class="popup-fetch-btn" onclick="txdotFetchSnapshot('${safeKey}');this.disabled=true;this.textContent='Loading…'">Load Snapshot</button>`;
+    imgSection = `<div class="popup-img-wrap"><div class="popup-no-img"><div class="icon">📷</div><div>Click below to load snapshot</div></div></div><button type="button" class="popup-fetch-btn" data-cam-action="load" data-cam-key="${keyAttr}">Load Snapshot</button>`;
   }
   return `<div class="cam-popup"><div class="popup-header"><div><div class="popup-name">${safeName}</div><div class="popup-meta">${safeDistrict} · ${safeRoadway} · ${safeNet}</div></div></div>${imgSection}</div>`;
 }
@@ -3464,7 +3495,15 @@ function handleImageModalBackdrop(event) {
   if (event.target && event.target.id === 'image-modal') closeImageModal();
 }
 
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeImageModal(); });
+// Capture phase: when the enlarged image is open, Escape should close only the viewer,
+// not also the camera popup behind it (Leaflet closes popups on Escape).
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  const modal = document.getElementById('image-modal');
+  if (!modal || !modal.classList.contains('show')) return;
+  event.stopPropagation();
+  closeImageModal();
+}, true);
 
 function txdotUpdateStats() {
   const snap = document.getElementById('cam-cnt-snap');
@@ -3483,8 +3522,13 @@ function txdotSetFilter(f, btn) {
 function txdotApplyFilter() {
   if (!camMarkerLayer) return;
   const q = (document.getElementById('cam-search')?.value || '').toLowerCase();
-  camMarkerLayer.clearLayers();
-  txdotVisibleCameraEntries(q).forEach(entry => camMarkerLayer.addLayer(entry.marker));
+  // Diff rather than clearLayers(): this runs on every pan/zoom, and removing a marker
+  // closes its popup, so a camera popup used to vanish whenever the map moved.
+  const next = new Set(txdotVisibleCameraEntries(q).map(entry => entry.marker));
+  const stale = [];
+  camMarkerLayer.eachLayer(layer => { if (!next.has(layer)) stale.push(layer); });
+  stale.forEach(layer => camMarkerLayer.removeLayer(layer));
+  next.forEach(marker => { if (!camMarkerLayer.hasLayer(marker)) camMarkerLayer.addLayer(marker); });
   scheduleOverlapCulling(25);
   txdotRenderList();
 }
@@ -3520,7 +3564,7 @@ function txdotRenderList() {
     const loading = txdotSnapLoading.has(key);
     const err = txdotSnapshotErrors[key];
     const badge = loading ? '<span class="loading-badge">⟳</span>' : snap ? '<span class="img-badge">📷</span>' : err ? '<span class="error-badge">!</span>' : '';
-    return `<div class="cam-item ${sel}" data-key="${txdotEscAttr(key)}" onclick="txdotSelectCamera('${txdotEscJS(key)}')"><div class="cam-dot" style="background:var(--accent);box-shadow:0 0 5px var(--accent)"></div><div class="cam-name">${txdotEscHTML(cam.icd_Id)}<span class="cam-road">${txdotEscHTML(cam.district || '')} · ${txdotEscHTML(cam.equipLoc?.roadway || cam.roadwayGroup || '')} · ${txdotEscHTML(cam.netId || '')}</span></div>${badge}</div>`;
+    return `<div class="cam-item ${sel}" data-key="${txdotEscAttr(key)}" onclick="txdotSelectCamera('${txdotEscAttr(txdotEscJS(key))}')"><div class="cam-dot" style="background:var(--accent);box-shadow:0 0 5px var(--accent)"></div><div class="cam-name">${txdotEscHTML(cam.icd_Id)}<span class="cam-road">${txdotEscHTML(cam.district || '')} · ${txdotEscHTML(cam.equipLoc?.roadway || cam.roadwayGroup || '')} · ${txdotEscHTML(cam.netId || '')}</span></div>${badge}</div>`;
   }).join('');
 }
 
@@ -3602,6 +3646,11 @@ function initTxDotCameraControls() {
       if (txdotHasLoaded || layersOn.cameras) txdotApplyFilter();
     });
     map._txdotCameraViewportListenerAttached = true;
+  }
+  const popupPane = map && map.getPane('popupPane');
+  if (popupPane && !popupPane._txdotClickAttached) {
+    popupPane.addEventListener('click', txdotHandlePopupClick);
+    popupPane._txdotClickAttached = true;
   }
   txdotUpdateStats();
   txdotRenderList();
@@ -3835,8 +3884,9 @@ function txdotVisibleCameraEntries(q) {
   candidates
     .filter(entry => entry.cam && entry.cam.latitude && entry.cam.longitude)
     .sort((a,b) => {
-      const as = txdotSnapshots[txdotCameraKey(a.cam)] ? 10 : 0;
-      const bs = txdotSnapshots[txdotCameraKey(b.cam)] ? 10 : 0;
+      // The camera whose popup is open wins its spot, so panning never culls it away.
+      const as = (a.marker.isPopupOpen() ? 100 : 0) + (txdotSnapshots[txdotCameraKey(a.cam)] ? 10 : 0);
+      const bs = (b.marker.isPopupOpen() ? 100 : 0) + (txdotSnapshots[txdotCameraKey(b.cam)] ? 10 : 0);
       return bs - as;
     })
     .forEach(entry => {
