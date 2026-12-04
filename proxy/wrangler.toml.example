@@ -1,0 +1,13 @@
+# Copy to proxy/wrangler.toml, then:
+#   npx wrangler secret put OPENSKY_CLIENT_ID
+#   npx wrangler secret put OPENSKY_CLIENT_SECRET
+#   npx wrangler deploy
+name = "aw-weather-proxy"
+main = "cloudflare-worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Lock this to your site once it works, e.g. "https://<user>.github.io"
+ALLOWED_ORIGINS = "*"
+MAX_AREA_SQDEG = "25"
+CACHE_SECONDS = "10"

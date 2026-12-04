@@ -1,0 +1,18 @@
+# systemd unit for the AW Weather Pi server.
+# Install: sudo cp pi/aw-weather.service /etc/systemd/system/ && sudo systemctl enable --now aw-weather
+[Unit]
+Description=AW Weather map server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/Frisco-weather-map
+ExecStart=/usr/bin/node /home/pi/Frisco-weather-map/pi/server.js
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

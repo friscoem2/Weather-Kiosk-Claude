@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="theme-color" content="#050a12">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#050a12">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#050a12">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AW Weather">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" href="./icons/icon-512.png">
+<link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="512x512" href="./icons/icon-512.png">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+<title>AW Weather</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="./css/styles.css">
+</head>
+<body class="drawer-mode">
+<div id="map"></div>
+<div id="compare-map"></div>
+<div id="hydro-inspect-overlay" aria-hidden="true"></div>
+<div class="split-label" id="left-map-label">REFLECTIVITY</div>
+<div class="split-label" id="right-map-label"><span id="split-product-label">VELOCITY</span> · <span id="split-vel-label">KFWS</span></div>
+<div class="split-product-toggle" id="split-product-toggle">
+  <button class="split-product-btn on" id="split-btn-velocity">Velocity</button>
+  <button class="split-product-btn" id="split-btn-hydro">Hydro Class</button>
+</div>
+<div id="rbar"></div>
+<div class="radar-help-popover" id="radar-help-popover" aria-hidden="true"></div>
+<div class="hydro-hover-pop" id="hydro-hover-pop" aria-hidden="true"></div>
+<div class="hydro-map-tip" id="hydro-map-tip" aria-hidden="true"></div>
+
+<div id="topbar">
+  <div class="logo">AW WEATHER</div>
+  <div class="tb-div"></div>
+  <div class="top-menu-actions">
+    <button class="top-menu-btn" id="btn-location-menu" type="button" aria-expanded="false"><span class="top-menu-icon">🔎</span> LOCATION</button>
+    <button class="top-menu-btn" id="btn-settings-menu" type="button" aria-expanded="false">⚙️ SETTINGS</button>
+  </div>
+  <div class="tb-div"></div>
+  <div class="layer-btns">
+    <button class="lbtn"         id="btn-split"    >SPLIT</button>
+    <div class="tb-div"></div>
+    <button class="lbtn warn" id="btn-warnings" >WARNINGS <span class="alert-badge" id="warning-count-badge">0</span></button>
+    <button class="lbtn watch-yellow" id="btn-watches"  >WATCHES <span class="alert-badge" id="watch-count-badge">0</span></button>
+    <div class="tb-div"></div>
+    <button class="lbtn on"      id="btn-citylayers">TOOLS</button>
+    <button class="lbtn"         id="btn-overlays" title="Weather and hazard overlays">OVERLAYS <span class="ovl-badge" id="overlay-count-badge">0</span></button>
+  </div>
+  <div class="top-refresh"><button class="top-refresh-btn" id="top-refresh-btn">↻ REFRESH</button><span class="last-refresh" id="last-refresh">LAST —</span></div>
+  <div id="clock">--:--:-- CDT</div>
+</div>
+
+<div class="floating-panel location-panel" id="location-panel" aria-hidden="true">
+  <div class="floating-panel-head">LOCATION</div>
+  <form class="city-search" id="city-search-form">
+    <input id="city-search-input" type="text" placeholder="Search city, state — Frisco, TX" autocomplete="off" spellcheck="false">
+    <button type="submit" id="city-search-btn">GO</button>
+  </form>
+  <button class="locate-btn location-menu-locate" id="locate-me-btn" type="button" title="Locate me" aria-label="Locate me" aria-pressed="false"><span class="crosshair-icon" aria-hidden="true"></span><span class="locate-btn-label">CURRENT LOCATION</span></button>
+  <div class="city-search-status" id="city-search-status">READY</div>
+</div>
+
+<div class="floating-panel settings-panel" id="settings-panel" aria-hidden="true">
+  <div class="floating-panel-head">SETTINGS</div>
+  <div class="setting-row"><span>Dark mode</span><button class="switch-btn on" id="settings-darkmode" type="button"><span></span></button></div>
+  <div class="setting-row"><span>Hide Overlap</span><button class="switch-btn on" id="settings-overlap" type="button"><span></span></button></div>
+  <label class="setting-label" for="settings-alert-radius">NWS Alerts Sensitivity</label>
+  <select id="settings-alert-radius" class="setting-select">
+    <option value="50">Very tight · 50 miles</option>
+    <option value="100">Tight · 100 miles</option>
+    <option value="150" selected>Standard · 150 miles</option>
+    <option value="250">Wide · 250 miles</option>
+    <option value="500">Regional · 500 miles</option>
+  </select>
+  <label class="setting-label" for="set-my-city-input">Set My City</label>
+  <form class="set-city-form" id="set-my-city-form">
+    <div class="pin-input-wrap"><span class="pin-icon">📍</span><input id="set-my-city-input" type="text" placeholder="Frisco, TX" autocomplete="off" spellcheck="false"></div>
+    <button type="submit">SAVE</button>
+  </form>
+  <div class="setting-help" id="set-my-city-status">Saved city becomes the startup city, nearest radar, and NWS alert home.</div>
+</div>
+
+<div class="hud" id="hud-cond">
+  <div class="hud-head" id="hud-cond-head">
+    <div class="hud-title"><div class="dot g"></div>CONDITIONS · FRISCO</div>
+    <div class="hud-tog" id="hud-cond-tog">▾</div>
+  </div>
+  <div class="hud-body">
+    <div class="cg">
+      <div class="ci"><label>TEMP</label><div class="val" id="c-temp">—<sup>°F</sup></div></div>
+      <div class="ci"><label>WIND</label><div class="val" id="c-wind" style="font-size:18px">—</div></div>
+      <div class="ci"><label>HUMIDITY</label><div class="val" id="c-hum">—<sup>%</sup></div></div>
+      <div class="ci"><label>PRESSURE</label><div class="val" id="c-pres" style="font-size:15px">—<sup>hPa</sup></div></div>
+    </div>
+    <div class="cond-desc" id="c-desc">Loading…</div>
+    <div class="cond-desc" style="font-size:8.5px;margin-top:2px">SRC: KDFW · NWS</div>
+  </div>
+</div>
+
+<div class="hud hidden" id="hud-alerts">
+  <div class="hud-head" id="hud-alerts-head">
+    <div class="hud-title"><div class="dot" id="alert-dot"></div>NWS ALERTS · LOCAL HUD / NATIONAL MAP</div>
+    <div class="hud-tog" id="hud-alerts-tog">▾</div>
+  </div>
+  <div class="hud-body">
+    <div id="alert-list"><div style="font-family:var(--fm);font-size:10px;color:var(--text-dim);text-align:center;padding:6px 0;letter-spacing:1px">FETCHING ALERTS…</div></div>
+  </div>
+</div>
+
+<div class="hud" id="hud-radar" data-mode="live">
+  <div class="hud-head" id="hud-radar-head">
+    <div class="hud-title"><div class="dot"></div>RADAR CONTROL</div>
+    <div class="hud-tog" id="hud-radar-tog">▾</div>
+  </div>
+  <div class="hud-body">
+    <div class="radar-mode-tabs" role="tablist" aria-label="Radar source">
+      <button class="radar-mode-btn on" id="rmode-live" type="button" role="tab" aria-selected="true">NWS LIVE</button>
+      <button class="radar-mode-btn has-help" id="rmode-level2" data-help="level2" type="button" role="tab" aria-selected="false">LEVEL II</button>
+      <button class="radar-mode-btn has-help" id="rmode-hrrr" data-help="hrrr" type="button" role="tab" aria-selected="false">FUTURE</button>
+    </div>
+
+    <div class="radar-mode-pane" id="rpane-live">
+      <div class="rtype-row products">
+        <button class="rtype-btn has-help on" id="rtype-refl" data-help="base">BASE REFL</button>
+        <button class="rtype-btn has-help"    id="rtype-srbref" data-help="srbref">SUPER-RES</button>
+        <button class="rtype-btn has-help"    id="rtype-comp" data-help="comp">COMP REFL</button>
+        <button class="rtype-btn"    id="rtype-vel">VELOCITY</button>
+        <button class="rtype-btn"    id="rtype-hydro">HYDRO CLASS</button>
+        <button class="rtype-btn has-help"    id="rtype-etop" data-help="etop">ECHO TOPS</button>
+        <button class="rtype-btn has-help"    id="rtype-ptype" data-help="ptype">PRECIP TYPE</button>
+      </div>
+      <div id="vel-station-row" style="display:none;margin-bottom:8px">
+        <div style="font-family:var(--fm);font-size:8.5px;color:var(--text-dim);letter-spacing:1px;margin-bottom:3px">RADAR SITE</div>
+        <div style="font-family:var(--fm);font-size:10px;color:var(--accent)" id="vel-station-label">KFWS · Ft Worth TX</div>
+        <div style="font-family:var(--fm);font-size:8px;color:var(--text-dim);margin-top:2px">Click a radar marker on the map to switch</div>
+      </div>
+      <div class="timeline-row" id="refl-loop-row">
+        <button class="play-btn" id="refl-loop-play">▶ LOOP</button>
+        <button class="play-btn" id="refl-loop-live">LIVE</button>
+        <span class="tlabel" id="refl-loop-label">LIVE UNTIL PLAY</span>
+      </div>
+      <div class="loop-load-wrap" id="refl-loop-loader" aria-hidden="true">
+        <div class="loop-load-label">
+          <span id="refl-loop-loader-text">LOADING REFLECTIVITY FRAMES</span>
+          <span id="refl-loop-loader-pct">0%</span>
+        </div>
+        <div class="loop-load-track"><div class="loop-load-fill" id="refl-loop-loader-bar"></div></div>
+      </div>
+      <div class="mrms-legend" id="mrms-legend">
+        <div class="wx-legend-title" id="mrms-legend-title">MRMS</div>
+        <img id="mrms-legend-img" alt="MRMS product legend" hidden>
+      </div>
+    </div>
+
+    <div class="radar-mode-pane" id="rpane-level2" hidden>
+      <div class="l2-head"><span class="wx-legend-title" id="l2-product-name">REFLECTIVITY</span><button class="play-btn" id="l2-reload" type="button">↻ LATEST</button></div>
+      <div class="rtype-row l2-moments" id="l2-moment-row">
+        <button class="rtype-btn on" data-val="REF" type="button">REF</button>
+        <button class="rtype-btn" data-val="VEL" type="button">VEL</button>
+        <button class="rtype-btn" data-val="RHO" type="button">CC</button>
+        <button class="rtype-btn" data-val="ZDR" type="button">ZDR</button>
+      </div>
+      <div class="l2-site-row"><span>SITE</span><b id="l2-site">—</b></div>
+      <div class="wx-progress" id="l2-progress"><div class="wx-progress-bar" id="l2-progress-bar"></div></div>
+      <div class="wx-status" id="l2-status">Streams the newest raw NEXRAD volume for the selected site.</div>
+      <canvas class="wx-gradient" id="l2-legend"></canvas><div class="wx-legend-scale"></div>
+      <div class="wx-fine" id="l2-detail">Lowest tilt · native 0.5° x 250 m gates · click a radar marker to switch sites</div>
+    </div>
+
+    <div class="radar-mode-pane" id="rpane-hrrr" hidden>
+      <div class="rtype-row hrrr-products" id="hrrr-product-row">
+        <button class="rtype-btn on" data-val="REFD" type="button">SIM REFLECTIVITY</button>
+        <button class="rtype-btn" data-val="REFP" type="button">PRECIP TYPE</button>
+      </div>
+      <div class="timeline-row hrrr-timeline">
+        <button class="play-btn" id="hrrr-play" type="button">▶ PLAY</button>
+        <input type="range" class="hrrr-slider" id="hrrr-slider" min="0" max="18" step="1" value="0" aria-label="Forecast hour">
+      </div>
+      <div class="hrrr-label" id="hrrr-label">F+00h</div>
+      <div class="wx-progress" id="hrrr-progress"><div class="wx-progress-bar" id="hrrr-progress-bar"></div></div>
+      <div class="wx-status" id="hrrr-status">HRRR forecast radar, hourly to 18 h.</div>
+      <div class="wx-fine" id="hrrr-run">HRRR</div>
+    </div>
+
+    <div class="radar-status">
+      <span id="radar-time">Loading radar…</span>
+      <span id="radar-frames">—</span>
+    </div>
+    <div class="hydro-legend" id="hydro-legend">
+      <div class="hydro-note">Hydrometeor Classification estimates what the radar echo is most likely seeing. Hover any key row for a plain-language meaning. Use it as context, not ground truth.</div>
+      <div class="hydro-inspect-row">
+        <button class="hydro-inspect-btn" id="hydro-inspect-btn">INSPECT</button>
+        <button class="hydro-inspect-btn" id="hydro-debug-btn">DEBUG</button>
+        <div class="hydro-inspect-status" id="hydro-inspect-status">Turn on Inspect to lock the map, then click a Hydro Class color to identify it.</div>
+      </div>
+      <div class="hydro-debug-panel" id="hydro-debug-panel" aria-hidden="true">
+        <div class="hydro-debug-head">
+          <span>HYDRO INSPECT DEBUG</span>
+          <div class="hydro-debug-actions">
+            <button class="hydro-debug-mini" id="hydro-debug-copy">COPY</button>
+            <button class="hydro-debug-mini" id="hydro-debug-clear">CLEAR</button>
+          </div>
+        </div>
+        <div class="hydro-debug-log" id="hydro-debug-log">Debug off. Turn this on, click a Hydro pixel, then review tile/WMS details here.</div>
+      </div>
+      <div class="hydro-grid" id="hydro-grid"></div>
+    </div>
+  </div>
+</div>
+
+<div id="alert-poly-loader">
+  <div class="alert-load-label">
+    <span id="alert-load-text">LOADING WATCH COUNTY SHADING</span>
+    <span>WATCHES</span>
+  </div>
+  <div class="alert-load-track"><div class="alert-load-bar"></div></div>
+</div>
+
+<div id="right-drawer" aria-hidden="true">
+  <div class="drawer-shell">
+    <div class="drawer-top">
+      <div class="drawer-title">LAYERS &amp; TOOLS</div>
+      <div class="drawer-close" id="drawer-close">CLOSE</div>
+    </div>
+<div id="right-stack">
+<div class="hud collapsed" id="hud-overlays">
+  <div class="hud-head" id="hud-overlays-head">
+    <div class="hud-title"><div class="dot"></div>WEATHER &amp; HAZARD OVERLAYS</div>
+    <div class="hud-tog" id="hud-overlays-tog">▸</div>
+  </div>
+  <div class="hud-body">
+    <div class="ovl-group-label">ATMOSPHERE</div>
+    <div class="city-layer-grid ovl-grid">
+      <button class="city-layer-btn ovl-btn" id="ovl-btn-spc" type="button" aria-pressed="false">SEVERE RISK</button>
+      <button class="city-layer-btn ovl-btn" id="ovl-btn-fronts" type="button" aria-pressed="false">FRONTS / PRESSURE</button>
+      <button class="city-layer-btn ovl-btn" id="ovl-btn-wind" type="button" aria-pressed="false">WIND / JET STREAM</button>
+      <button class="city-layer-btn ovl-btn" id="ovl-btn-lightning" type="button" aria-pressed="false">LIGHTNING</button>
+    </div>
+    <div class="ovl-group-label">HAZARDS</div>
+    <div class="city-layer-grid ovl-grid">
+      <button class="city-layer-btn ovl-btn" id="ovl-btn-quakes" type="button" aria-pressed="false">EARTHQUAKES</button>
+    </div>
+
+    <div class="ovl-block" id="ovl-spc-block" hidden>
+      <div class="ovl-block-title">SEVERE RISK · SPC CONVECTIVE OUTLOOK</div>
+      <div class="wx-seg" id="spc-day-row">
+        <button data-val="1" type="button">DAY 1</button>
+        <button data-val="2" type="button">DAY 2</button>
+        <button data-val="3" type="button">DAY 3</button>
+      </div>
+      <div class="wx-seg" id="spc-type-row">
+        <button data-val="CAT" type="button">CATEGORICAL</button>
+        <button data-val="TOR" type="button">TORNADO</button>
+        <button data-val="WIND" type="button">WIND</button>
+        <button data-val="HAIL" type="button">HAIL</button>
+        <button data-val="PROB" type="button" hidden>ANY SEVERE</button>
+      </div>
+      <div class="wx-status" id="spc-status">—</div>
+      <div class="wx-key" id="spc-legend"></div>
+    </div>
+
+    <div class="ovl-block" id="ovl-fronts-block" hidden>
+      <div class="ovl-block-title">FRONTS &amp; PRESSURE CENTERS · WPC</div>
+      <div class="wx-status" id="fronts-status">—</div>
+      <div class="wx-key fronts-key">
+        <div class="wx-key-row"><span class="wx-line cold"></span>Cold front</div>
+        <div class="wx-key-row"><span class="wx-line warm"></span>Warm front</div>
+        <div class="wx-key-row"><span class="wx-line stnry"></span>Stationary</div>
+        <div class="wx-key-row"><span class="wx-line ocfnt"></span>Occluded</div>
+        <div class="wx-key-row"><span class="wx-line trof"></span>Trough / dryline</div>
+        <div class="wx-key-row"><b class="wx-hl hi">H</b><b class="wx-hl lo">L</b>Pressure centers (mb)</div>
+      </div>
+    </div>
+
+    <div class="ovl-block" id="ovl-wind-block" hidden>
+      <div class="ovl-block-title">ANIMATED WIND</div>
+      <div class="wx-seg" id="wind-level-row">
+        <button data-val="surface" type="button">SURFACE 10 M</button>
+        <button data-val="jet" type="button">JET STREAM 250 MB</button>
+      </div>
+      <div class="wx-status" id="wind-status">—</div>
+      <canvas class="wx-gradient" id="wind-legend"></canvas><div class="wx-legend-scale"></div>
+      <div class="wx-fine">Grid follows the map view. Zoom out to see the jet stream pattern.</div>
+    </div>
+
+    <div class="ovl-block" id="ovl-lightning-block" hidden>
+      <div class="ovl-block-title">LIGHTNING STRIKE DENSITY · NOWCOAST</div>
+      <div class="wx-status" id="lightning-status">—</div>
+      <img class="wx-legend-img" id="lightning-legend" alt="Lightning density legend" hidden>
+    </div>
+
+    <div class="ovl-block" id="ovl-quakes-block" hidden>
+      <div class="ovl-block-title">EARTHQUAKES · USGS</div>
+      <div class="wx-seg" id="quakes-feed-row">
+        <button data-val="day" type="button">24 H · ALL</button>
+        <button data-val="week" type="button">7 D · M2.5+</button>
+        <button data-val="month" type="button">30 D · M4.5+</button>
+      </div>
+      <div class="wx-status" id="quakes-status">—</div>
+      <div class="wx-key quake-key">
+        <div class="wx-key-row"><span class="wx-dot" style="background:#ff2d55"></span>&lt; 1 h</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#ff9f0a"></span>&lt; 24 h</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#ffd60a"></span>&lt; 7 d</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#64d2ff"></span>Older</div>
+      </div>
+      <div class="wx-list" id="quakes-list"></div>
+    </div>
+
+    <div class="city-layer-note">Every overlay stays asleep until you switch it on, and stops fetching when you switch it off. Open overlays refresh on the normal 2-minute cycle at their own pace.</div>
+  </div>
+</div>
+<div class="hud collapsed" id="hud-aircraft">
+  <div class="hud-head" id="hud-aircraft-head">
+    <div class="hud-title"><div class="dot"></div>LIVE AIRCRAFT · OPENSKY</div>
+    <div class="hud-tog" id="hud-aircraft-tog">▸</div>
+  </div>
+  <div class="hud-body">
+    <div class="menu-toggle-row"><button class="menu-toggle-btn" id="btn-aircraft" type="button" aria-pressed="false">SHOW AIRCRAFT</button></div>
+    <div class="wx-status" id="air-status">—</div>
+    <div class="ovl-block" id="air-options" hidden>
+      <div class="ovl-block-title">FILTER</div>
+      <div class="wx-seg" id="air-filter-row">
+        <button data-val="all" type="button">ALL</button>
+        <button data-val="heli" type="button">HELICOPTERS</button>
+        <button data-val="low" type="button">&lt; 3,000 FT</button>
+        <button data-val="emerg" type="button">EMERGENCY</button>
+      </div>
+      <div class="ovl-block-title">UPDATE EVERY</div>
+      <div class="wx-seg" id="air-interval-row">
+        <button data-val="15" type="button">15 S</button>
+        <button data-val="30" type="button">30 S</button>
+        <button data-val="60" type="button">60 S</button>
+      </div>
+      <div class="wx-key air-key">
+        <div class="wx-key-row"><span class="wx-dot" style="background:#ff6b6b"></span>&lt; 3k ft</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#ffd166"></span>3-10k ft</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#4ade80"></span>10-25k ft</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#60a5fa"></span>25k+ ft</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#ff2dd4"></span>7500 / 7600 / 7700</div>
+        <div class="wx-key-row"><span class="wx-dot" style="background:#8a97a8"></span>On ground</div>
+      </div>
+      <div class="wx-list" id="air-alerts"></div>
+    </div>
+    <div class="city-layer-note">One query covers at most a 5° x 5° box around the map center (1 OpenSky credit). Polling pauses while the tab is hidden.</div>
+  </div>
+</div>
+<div class="hud collapsed" id="hud-citylayers">
+  <div class="hud-head" id="hud-citylayers-head">
+    <div class="hud-title"><div class="dot g"></div>CITY LAYERS</div>
+    <div class="hud-tog" id="hud-citylayers-tog">▸</div>
+  </div>
+  <div class="hud-body">
+    <div class="city-layer-grid">
+      <button class="city-layer-btn on"   id="btn-overlapcull">HIDE OVERLAP</button>
+      <button class="city-layer-btn on"   id="btn-citylimits">CITY LIMITS</button>
+      <button class="city-layer-btn"   id="btn-sirens">SIRENS</button>
+      <button class="city-layer-btn fire" id="btn-firestations">FIRE STA.</button>
+      <button class="city-layer-btn fire" id="btn-firedistricts">FIRE DIST.</button>
+    </div>
+    <div class="city-layer-note">
+      <span id="frisco-layer-note">Frisco fire districts, fire stations, and sirens stay unloaded unless Frisco, TX is selected.</span>
+      River/flood gauges live in their own Tools panel with the legend and toggle.
+      <div class="overlap-note"><b>Hide Overlap</b> hides only tightly stacked map nodes until you zoom in, reducing marker clutter and some browser rendering load.<br><span id="overlap-cull-status">Overlap hiding is on.</span></div>
+    </div>
+  </div>
+</div>
+<div class="hud collapsed" id="hud-stations">
+  <div class="hud-head" id="hud-stations-head">
+    <div class="hud-title"><div class="dot"></div>ACTIVE STATIONS</div>
+    <div class="hud-tog" id="hud-stations-tog">▸</div>
+  </div>
+  <div class="hud-body">
+    <div class="menu-toggle-row">
+      <button class="menu-toggle-btn on" id="btn-dopplerstations">DOPPLER STATIONS</button>
+      <button class="menu-toggle-btn" id="btn-stationreload">↻ RELOAD</button>
+    </div>
+    <div style="font-family:var(--fm);font-size:8px;color:var(--text-dim);letter-spacing:1px;margin-bottom:5px">CLICK A STATION TO VIEW VELOCITY</div>
+    <div class="station-status" id="station-status">Loading live NWS Doppler station list…</div>
+    <div id="station-legend"></div>
+  </div>
+</div>
+<div class="hud collapsed" id="hud-rivergauges">
+  <div class="hud-head" id="hud-rivergauges-head"><div class="hud-title"><div class="dot y"></div>RIVER / FLOOD GAUGES</div><div class="hud-tog" id="hud-rivergauges-tog">▸</div></div>
+  <div class="hud-body">
+    <div class="menu-toggle-row">
+      <button class="menu-toggle-btn warn" id="btn-rivergauges">SHOW GAUGES</button>
+      <button class="menu-toggle-btn" id="btn-riverreload">↻ RELOAD</button>
+    </div>
+    <div class="river-gauge-list" id="river-gauge-status">River/flood gauge layer is off. Toggle gauges here to load NWPS nodes in the current map view nationwide. Hydrograph data loads only when you click a node.</div>
+    <div class="river-key-grid"><div class="river-key"><span style="background:#cc33ff"></span>Major</div><div class="river-key"><span style="background:#ff3333"></span>Moderate</div><div class="river-key"><span style="background:#ff9900"></span>Minor</div><div class="river-key"><span style="background:#ffea00"></span>Action</div><div class="river-key"><span style="background:#00e676"></span>No Flood</div><div class="river-key"><span style="background:#72afe9"></span>Undefined</div></div>
+  </div>
+</div>
+<div class="hud collapsed" id="hud-cam">
+  <div class="hud-head" id="hud-cam-head">
+    <div class="hud-title"><div class="dot g"></div>TXDOT CAMERAS</div>
+    <div class="hud-tog" id="hud-cam-tog">▸</div>
+  </div>
+  <div class="hud-body">
+    <div class="cam-toggle-row"><button class="menu-toggle-btn" id="btn-cameras">SHOW TXDOT CAMERAS</button></div>
+    <div class="cam-tool-stats">
+      <span><b id="cam-cnt-snap">0</b> snapshots</span>
+      <span><b id="cam-cnt-total">—</b> cameras</span>
+    </div>
+    <div class="cam-district-grid">
+      <button class="cam-dist-btn active" data-district="TX">TX</button>
+      <button class="cam-dist-btn" data-district="DAL">DAL</button>
+      <button class="cam-dist-btn" data-district="FTW">FTW</button>
+      <button class="cam-dist-btn" data-district="WAC">WAC</button>
+      <button class="cam-dist-btn" data-district="WFS">WFS</button>
+      <button class="cam-dist-btn" data-district="AUS">AUS</button>
+      <button class="cam-dist-btn" data-district="TYL">TYL</button>
+      <button class="cam-dist-btn" data-district="BRY">BRY</button>
+      <button class="cam-dist-btn" data-district="PAR">PAR</button>
+    </div>
+    <div class="cam-search-row">
+      <input id="cam-search" type="text" placeholder="Search cameras…" autocomplete="off">
+    </div>
+    <div class="cam-filter-row">
+      <button class="cam-filter-btn active" data-filter="all">ALL</button>
+      <button class="cam-filter-btn" data-filter="snap">LOADED</button>
+      <button class="cam-refresh-btn" id="cam-refresh">↻ RELOAD</button>
+    </div>
+    <div class="cam-load-wrap" id="cam-load-wrap" aria-hidden="true">
+      <div class="cam-load-label"><span id="cam-load-text">CAMERA LAYER READY</span><span id="cam-dist-label">TX Districts</span></div>
+      <div class="cam-load-track"><div class="cam-load-fill" id="cam-load-fill"></div></div>
+    </div>
+    <div id="cam-list"><div class="cam-empty">Toggle Cameras on to load TxDOT camera pins.</div></div>
+    <div class="cam-countbar"><span id="cam-list-count">Layer off</span><span>Snapshots load only when selected.</span></div>
+  </div>
+</div></div>
+</div>
+  </div>
+
+<div id="image-modal" onclick="handleImageModalBackdrop(event)">
+  <div id="image-modal-top">
+    <div id="image-modal-title">Camera Snapshot</div>
+    <button id="image-modal-close" onclick="closeImageModal()" aria-label="Close image viewer">×</button>
+  </div>
+  <div id="image-modal-card">
+    <img id="image-modal-img" src="" alt="Expanded camera snapshot">
+  </div>
+</div>
+
+<div id="river-panel" aria-hidden="true"><div class="river-panel-head"><div class="river-panel-title" id="river-panel-title">RIVER GAUGE</div><div class="river-panel-close" id="river-panel-close">CLOSE</div></div><div class="river-panel-meta" id="river-panel-meta">Select a gauge to load hydrograph data.</div><div class="river-panel-loading" id="river-panel-loading">LOADING HYDROGRAPH…</div><div class="river-panel-crop" id="river-panel-crop"><iframe class="river-panel-frame" id="river-panel-frame" title="NWPS hydrograph cropped to hydrograph switcher" loading="lazy"></iframe></div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="./js/frisco/frisco-layers.js"></script>
+<script src="./js/config.js"></script>
+<script src="./js/app.js"></script>
+<script src="./js/wx/wx-core.js"></script>
+<script src="./js/wx/level2-render.js"></script>
+<script src="./js/wx/level2.js"></script>
+<script src="./js/wx/hrrr.js"></script>
+<script src="./js/wx/overlays.js"></script>
+<script src="./js/wx/wind.js"></script>
+<script src="./js/wx/aircraft.js"></script>
+<script src="./js/pwa.js"></script>
+</body>
+</html>
